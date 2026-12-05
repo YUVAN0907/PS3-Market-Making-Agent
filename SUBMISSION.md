@@ -6,7 +6,7 @@
 
 **GitHub Repository:** https://github.com/YUVAN0907/PS3-Market-Making-Agent
 
-**Target Commit SHA:** `67472729f7e850257f58f330287d2741a54e5ed6`
+**Target Commit SHA:** `cf7308a9148a2c38e0ff35cbf287204cca52cae4`
 
 ### 1. Problem Definition
 
