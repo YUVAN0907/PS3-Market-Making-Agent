@@ -22,6 +22,8 @@ struct SimulationConfig {
     double jump_probability = 0.002;
     double jump_std_ticks = 12.0;
     double drift_ticks = 0.0;
+    // Public signed executed volume impact coefficient (ticks per unit).
+    double flow_impact_coefficient = 0.10;
 
     // Trader category arrival intensities / weights (orders per step)
     double noise_trader_rate = 1.2;

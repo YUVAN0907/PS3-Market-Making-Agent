@@ -33,6 +33,15 @@ struct AdversarialStrategyConfig {
     double stress_spread_multiplier = 1.5;
     double directional_asymmetry_ticks = 2.0;
     double max_skew_ticks = 6.0;
+    // Experimental convex inventory penalty: dimensionless weight multiplying
+    // max_skew * sign(q) * (|q|/soft_limit)^2. Zero preserves baseline behavior.
+    double convex_inventory_penalty_weight = 0.0;
+    double convex_long_penalty_weight = 0.0;
+    double convex_short_penalty_weight = 0.0;
+    double inventory_target_reversion_weight = 0.0;
+    double dynamic_vol_inventory_skew_weight = 0.0;
+    double toxicity_inventory_skew_weight = 0.0;
+    double inventory_size_exponent = 1.0;
     PriceTick min_half_spread_ticks = 1;
     PriceTick max_half_spread_ticks = 250;
 

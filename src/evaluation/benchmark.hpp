@@ -16,6 +16,13 @@ struct BenchmarkOptions {
     double as_gamma = 0.015;
     double as_kappa = 0.55;
     bool as_passive_only = true;
+    double experimental_convex_inventory_penalty_weight = 0.0;
+    double experimental_convex_long_penalty_weight = 0.0;
+    double experimental_convex_short_penalty_weight = 0.0;
+    double experimental_inventory_target_reversion_weight = 0.0;
+    double experimental_dynamic_vol_inventory_skew_weight = 0.0;
+    double experimental_toxicity_inventory_skew_weight = 0.0;
+    double experimental_inventory_size_exponent = 1.0;
 };
 
 struct BenchmarkResult {

@@ -80,6 +80,7 @@ target_link_libraries(yubi_strategy PUBLIC
 add_library(yubi_evaluation STATIC
     src/evaluation/metrics.cpp
     src/evaluation/benchmark.cpp
+    src/evaluation/pnl_attribution.cpp
 )
 
 target_link_libraries(yubi_evaluation PUBLIC

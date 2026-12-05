@@ -172,6 +172,43 @@ void test_inventory_limits_and_no_netting_pending_exposure() {
     CHECK(unwind.rejected_orders[0].reason == yubi::RejectReason::MaxLongInventoryExceeded);
 }
 
+void test_exact_position_boundaries_and_cancel_pending_retention() {
+    yubi::RiskConfig cfg;
+    cfg.max_long_inventory = 10;
+    cfg.max_short_inventory = 8;
+    cfg.max_order_quantity = 10;
+    yubi::RiskGuard guard(cfg);
+    yubi::RiskContext ctx;
+    ctx.current_timestamp = 50;
+    ctx.market_data = make_tob(998, 1002, 50);
+    ctx.current_inventory = 7;
+    auto exact_long = guard.evaluate({make_limit(1, yubi::Side::Buy, 997, 3)}, ctx);
+    CHECK(exact_long.approved_orders.size() == 1);
+    ctx.current_inventory = 8;
+    auto over_long = guard.evaluate({make_limit(2, yubi::Side::Buy, 997, 3)}, ctx);
+    CHECK(over_long.rejected_orders.size() == 1);
+    CHECK(over_long.rejected_orders[0].reason == yubi::RejectReason::MaxLongInventoryExceeded);
+    ctx.current_inventory = -5;
+    auto exact_short = guard.evaluate({make_limit(3, yubi::Side::Sell, 1003, 3)}, ctx);
+    CHECK(exact_short.approved_orders.size() == 1);
+    ctx.current_inventory = -6;
+    auto over_short = guard.evaluate({make_limit(4, yubi::Side::Sell, 1003, 3)}, ctx);
+    CHECK(over_short.rejected_orders.size() == 1);
+    CHECK(over_short.rejected_orders[0].reason == yubi::RejectReason::MaxShortInventoryExceeded);
+
+    // CancelPending orders remain charged against worst-case exposure.
+    ctx.current_inventory = 7;
+    yubi::Order pending;
+    pending.order_id = 90; pending.trader_id = yubi::kMarketMakerTraderId;
+    pending.side = yubi::Side::Buy; pending.price = 997;
+    pending.remaining_quantity = 3; pending.status = yubi::OrderStatus::CancelPending;
+    ctx.open_orders = {pending};
+    const auto held = guard.evaluate({make_limit(5, yubi::Side::Buy, 997, 1)}, ctx);
+    CHECK(held.exposure.pending_buy_qty == 3);
+    CHECK(held.exposure.max_possible_inventory == 10);
+    CHECK(held.rejected_orders.size() == 1);
+}
+
 void test_cancel_pending_and_partial_fill_exposure() {
     yubi::RiskConfig cfg;
     cfg.max_long_inventory = 20;
@@ -388,6 +425,7 @@ void test_integer_overflow_boundaries() {
 int main() {
     test_normal_quoting_and_invalid_inputs();
     test_inventory_limits_and_no_netting_pending_exposure();
+    test_exact_position_boundaries_and_cancel_pending_retention();
     test_cancel_pending_and_partial_fill_exposure();
     test_crossed_quotes_and_self_trade_prevention();
     test_notional_and_stale_market_data();

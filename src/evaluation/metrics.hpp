@@ -4,6 +4,7 @@
 #include "core/event.hpp"
 #include "core/types.hpp"
 #include "execution/ledger.hpp"
+#include "evaluation/pnl_attribution.hpp"
 #include "risk/risk_guard.hpp"
 #include "strategy/market_maker.hpp"
 
@@ -38,6 +39,16 @@ struct EpisodeMetrics {
     double total_fees_ticks = 0.0;
     double max_drawdown_ticks = 0.0;
     double spread_capture_ticks = 0.0;
+    PnlAttribution pnl_attribution{};
+    double pnl_attribution_reconciliation_error = 0.0;
+    double long_inventory_carry_pnl_ticks = 0.0;
+    double short_inventory_carry_pnl_ticks = 0.0;
+    double inventory_carry_with_market_direction_ticks = 0.0;
+    double inventory_carry_against_market_direction_ticks = 0.0;
+    double low_exposure_inventory_carry_ticks = 0.0;
+    double high_exposure_inventory_carry_ticks = 0.0;
+    double time_at_half_inventory_limit_pct = 0.0;
+    double time_at_eighty_percent_inventory_limit_pct = 0.0;
 
     // Inventory exposure
     Quantity final_inventory = 0;
@@ -132,7 +143,9 @@ public:
     EpisodeMetricsCollector(std::int64_t num_steps,
                             std::int64_t markout_horizon_steps,
                             std::int64_t sharpe_sampling_interval,
-                            TraderId maker_trader_id = kMarketMakerTraderId);
+                            TraderId maker_trader_id = kMarketMakerTraderId,
+                            Quantity max_long_inventory = 100,
+                            Quantity max_short_inventory = 100);
 
     /// Must be called at step `t` BEFORE step's trades settle for markout resolution
     /// when `tob` is the step's closing observable book, OR:
@@ -144,6 +157,9 @@ public:
     void record_fill(std::int64_t step_index,
                      const TopOfBook& pre_fill_tob,
                      const TradeEvent& trade);
+
+    void initialize_pnl_attribution(const TopOfBook& initial_tob,
+                                    const Ledger& ledger);
 
     void record_submitted_order(const OrderRequest& approved_order);
 
@@ -177,6 +193,23 @@ private:
 
     double weighted_spread_capture_sum_ = 0.0;
     Quantity spread_capture_qty_ = 0;
+    PnlAttribution pnl_attribution_{};
+    double previous_attribution_mid_ticks_ = 0.0;
+    Quantity previous_attribution_inventory_ = 0;
+    MoneyFp previous_attribution_fees_fp_ = 0;
+    double previous_attribution_net_pnl_ticks_ = 0.0;
+    double reconciliation_error_ = 0.0;
+    std::vector<PnlAttributionFill> attribution_fills_;
+    Quantity max_long_inventory_ = 100;
+    Quantity max_short_inventory_ = 100;
+    std::uint64_t half_limit_steps_ = 0;
+    std::uint64_t eighty_limit_steps_ = 0;
+    double long_carry_pnl_ = 0.0;
+    double short_carry_pnl_ = 0.0;
+    double directional_carry_pnl_ = 0.0;
+    double counter_directional_carry_pnl_ = 0.0;
+    double low_exposure_carry_pnl_ = 0.0;
+    double high_exposure_carry_pnl_ = 0.0;
 
     Quantity submitted_qty_ = 0;
     std::vector<Quantity> abs_inv_history_;

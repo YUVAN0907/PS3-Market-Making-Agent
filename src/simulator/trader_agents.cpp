@@ -2,8 +2,27 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 namespace yubi {
+
+PublicFlowImpactModel::PublicFlowImpactModel(double decay, double coefficient,
+                                             double bound_ticks)
+    : decay_(decay), coefficient_(coefficient), bound_ticks_(bound_ticks) {
+    if (!std::isfinite(decay_) || decay_ < 0.0 || decay_ > 1.0 ||
+        !std::isfinite(coefficient_) || coefficient_ < 0.0 ||
+        !std::isfinite(bound_ticks_) || bound_ticks_ <= 0.0) {
+        throw std::invalid_argument("invalid public flow impact parameters");
+    }
+}
+
+double PublicFlowImpactModel::update(Quantity signed_executed_volume) noexcept {
+    last_decayed_value_ = decay_ * value_;
+    last_flow_impact_ = coefficient_ * static_cast<double>(signed_executed_volume);
+    value_ = std::clamp(last_decayed_value_ + last_flow_impact_,
+                        -bound_ticks_, bound_ticks_);
+    return value_;
+}
 namespace sim_rng {
 
 double sample_uniform01(std::mt19937_64& rng) noexcept {
@@ -46,6 +65,7 @@ TraderActionBatch NoiseTraderAgent::generate_actions(Timestamp timestamp,
                                                      double arrival_rate,
                                                      const TopOfBook& tob,
                                                      double current_vol_ticks,
+                                                     double public_impact_ticks,
                                                      const LimitOrderBook& book,
                                                      std::mt19937_64& rng,
                                                      OrderId& next_order_id) {
@@ -75,19 +95,23 @@ TraderActionBatch NoiseTraderAgent::generate_actions(Timestamp timestamp,
     // Derive an anchor price solely from observable book information.
     const PriceTick anchor = [&]() -> PriceTick {
         if (tob.is_two_sided()) {
-            return static_cast<PriceTick>(std::llround(tob.midprice_ticks()));
+        return static_cast<PriceTick>(std::llround(tob.midprice_ticks() + public_impact_ticks));
         }
         if (tob.has_bid) {
-            return tob.best_bid + 1;
+            return static_cast<PriceTick>(std::llround(
+                static_cast<double>(tob.best_bid + 1) + public_impact_ticks));
         }
         if (tob.has_ask) {
-            return std::max<PriceTick>(1, tob.best_ask - 1);
+            return std::max<PriceTick>(1, static_cast<PriceTick>(std::llround(
+                static_cast<double>(tob.best_ask - 1) + public_impact_ticks)));
         }
         return 10'000;
     }();
 
     for (std::int64_t i = 0; i < count; ++i) {
-        const Side side = (sim_rng::sample_uniform01(rng) < 0.5) ? Side::Buy : Side::Sell;
+        const Side side = !tob.has_bid ? Side::Buy
+                           : !tob.has_ask ? Side::Sell
+                           : (sim_rng::sample_uniform01(rng) < 0.5) ? Side::Buy : Side::Sell;
         const std::uint64_t band =
             kNoiseTraderIdMax - kNoiseTraderIdMin + 1;
         const TraderId trader_id =

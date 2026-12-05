@@ -192,7 +192,7 @@ void test_risk_limits_and_kill_switch_enforcement() {
 
     // Bring inventory to max_long_inventory = 5 via prior trade
     yubi::TradeEvent init_fill;
-    init_fill.trade_id = 1;
+    init_fill.trade_id = 900;
     init_fill.buyer_id = yubi::kMarketMakerTraderId;
     init_fill.seller_id = 100;
     init_fill.buy_order_id = 1;
@@ -220,12 +220,35 @@ void test_risk_limits_and_kill_switch_enforcement() {
     CHECK(!mm.active_bid().has_value());
     CHECK(mm.active_ask().has_value());
 
+    // Partially execute the outstanding ask before the halt.
+    const auto partial = engine.submit_order(yubi::OrderRequest{
+        77, 777, yubi::Side::Buy, yubi::OrderType::Market,
+        yubi::TimeInForce::IOC, yubi::kInvalidPriceTick, 2, 2});
+    CHECK(partial.filled_quantity == 2);
+    CHECK(partial.remaining_quantity == 0);
+    for (const auto& trade : partial.trades) {
+        CHECK(ledger.apply_trade(trade).ok);
+        mm.on_trade(trade);
+    }
+    CHECK(ledger.inventory() == 3);
+    CHECK(mm.active_ask().has_value());
+
     // Trigger kill switch -> cancels remaining ask and refuses new quotes
     guard.trigger_kill_switch("TEST_HALT");
     const auto d_halt = mm.step_with_engine(make_tob(999, 1001, 3), 3, engine, guard, ledger, next_id);
     CHECK(d_halt.approved_orders.empty());
     CHECK(!mm.active_bid().has_value());
     CHECK(!mm.active_ask().has_value());
+    CHECK(book.empty());
+    CHECK(ledger.inventory() == 3);  // halt cancels quotes but does not liquidate
+
+    // Repeated activation remains latched; no proposal can create exposure.
+    guard.trigger_kill_switch("REPEATED_HALT");
+    const auto repeated = mm.step_with_engine(make_tob(999, 1001, 4), 4,
+                                               engine, guard, ledger, next_id);
+    CHECK(repeated.kill_switch_triggered);
+    CHECK(repeated.approved_orders.empty());
+    CHECK(ledger.inventory() == 3);
     CHECK(book.empty());
 }
 

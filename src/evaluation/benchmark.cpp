@@ -37,7 +37,10 @@ EpisodeMetrics execute_episode_loop(const SystemConfig& episode_cfg,
         num_steps,
         episode_cfg.evaluation.markout_horizon_steps,
         episode_cfg.evaluation.sharpe_sampling_interval,
-        kMarketMakerTraderId);
+        kMarketMakerTraderId,
+        episode_cfg.risk.max_long_inventory,
+        episode_cfg.risk.max_short_inventory);
+    collector.initialize_pnl_attribution(sim.observable_top_of_book(), ledger);
 
     MarketMakerRunStats run_stats;
 
@@ -162,6 +165,17 @@ EpisodeMetrics BenchmarkRunner::run_episode(const SystemConfig& episode_cfg,
             auto enh_cfg = AdversarialStrategyConfig::from_system_config(episode_cfg);
             enh_cfg.gamma = options_.as_gamma;
             enh_cfg.kappa = options_.as_kappa;
+            enh_cfg.convex_inventory_penalty_weight =
+                options_.experimental_convex_inventory_penalty_weight;
+            enh_cfg.convex_long_penalty_weight = options_.experimental_convex_long_penalty_weight;
+            enh_cfg.convex_short_penalty_weight = options_.experimental_convex_short_penalty_weight;
+            enh_cfg.inventory_target_reversion_weight =
+                options_.experimental_inventory_target_reversion_weight;
+            enh_cfg.dynamic_vol_inventory_skew_weight =
+                options_.experimental_dynamic_vol_inventory_skew_weight;
+            enh_cfg.toxicity_inventory_skew_weight =
+                options_.experimental_toxicity_inventory_skew_weight;
+            enh_cfg.inventory_size_exponent = options_.experimental_inventory_size_exponent;
             return execute_episode_loop(
                 episode_cfg,
                 strategy_kind,
@@ -236,6 +250,8 @@ BenchmarkResult BenchmarkRunner::run_all() const {
                 SystemConfig ep_cfg = sc.config;
                 ep_cfg.simulation.seed = seed;
                 ep_cfg.simulation.num_steps = base_config_.simulation.num_steps;
+                ep_cfg.simulation.flow_impact_coefficient =
+                    base_config_.simulation.flow_impact_coefficient;
                 ep_cfg.evaluation = base_config_.evaluation;
                 ep_cfg.risk = base_config_.risk;
                 ep_cfg.accounting = base_config_.accounting;
@@ -289,7 +305,12 @@ bool BenchmarkRunner::write_episodes_csv(const std::string& path,
            "mean_as_cost_ticks,valid_markout_fills,censored_markout_fills,"
            "markout_validity_pct,return_sample_count,return_volatility_ticks,"
            "sharpe_per_interval,sharpe_per_episode,wall_time_ms,decision_latency_us,"
-           "throughput_steps_per_sec\n";
+           "throughput_steps_per_sec,attrib_spread_capture,attrib_other_trading_pnl,"
+           "attrib_adverse_selection_cost,attrib_inventory_holding_pnl,attrib_fees_paid,"
+           "attrib_liquidation_cost,attrib_net_pnl,attrib_reconciliation_error,"
+           "long_inventory_carry_pnl,short_inventory_carry_pnl,directional_inventory_carry_pnl,"
+           "counter_directional_inventory_carry_pnl,low_exposure_inventory_carry_pnl,"
+           "high_exposure_inventory_carry_pnl,time_at_half_limit_pct,time_at_80pct_limit_pct\n";
 
     ofs << std::fixed << std::setprecision(6);
     for (const auto& e : episodes) {
@@ -335,7 +356,23 @@ bool BenchmarkRunner::write_episodes_csv(const std::string& path,
             << e.sharpe_ratio_per_episode << ','
             << e.wall_time_ms << ','
             << e.decision_latency_us << ','
-            << e.throughput_steps_per_sec << '\n';
+            << e.throughput_steps_per_sec << ','
+            << e.pnl_attribution.spread_capture << ','
+            << e.pnl_attribution.other_trading_pnl << ','
+            << e.pnl_attribution.adverse_selection_cost << ','
+            << e.pnl_attribution.inventory_holding_pnl << ','
+            << e.pnl_attribution.fees_paid << ','
+            << e.pnl_attribution.liquidation_cost << ','
+            << e.pnl_attribution.net_pnl() << ','
+            << e.pnl_attribution_reconciliation_error << ','
+            << e.long_inventory_carry_pnl_ticks << ','
+            << e.short_inventory_carry_pnl_ticks << ','
+            << e.inventory_carry_with_market_direction_ticks << ','
+            << e.inventory_carry_against_market_direction_ticks << ','
+            << e.low_exposure_inventory_carry_ticks << ','
+            << e.high_exposure_inventory_carry_ticks << ','
+            << e.time_at_half_inventory_limit_pct << ','
+            << e.time_at_eighty_percent_inventory_limit_pct << '\n';
     }
 
     if (!ofs.good()) {

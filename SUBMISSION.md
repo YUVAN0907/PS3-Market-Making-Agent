@@ -1,14 +1,14 @@
 **Submission Header:** Problem 3 – Adversarial Market-Making Agent  
 **Candidate Name:** Yuvansankar R 
 **Institution & Roll Identifier:** Anna University | 2023503060
-**GitHub Repository Link:** https://github.com/YUVAN0907/yubi-challenge  
-**Target Commit Hash:** [Exact 7-to-40 char SHA after final commit]  
+**GitHub Repository Link:** https://github.com/YUVAN0907/PS3-Market-Making-Agent
+**Target Commit Hash:** Not assigned; changes remain uncommitted pending approval.
 
 ### 1. Problem Definition
 Automated market makers quote continuous two-sided bids and asks to earn the spread. Under adversarial flow, informed traders pick off stale quotes before price jumps, momentum amplifies inventory risk, and spoofing distorts displayed depth. The objective is a deterministic agent that manages inventory, adapts spreads and sizes to observable toxicity, and enforces hard pre-trade risk limits without seeing latent fair value.
 
 ### 2. Solution Approach with Usecase
-A single command (`make run` or `docker run`) compiles the C++17 codebase, passes all 12 invariant test suites, and benchmarks three strategies across eight market regimes and separated calibration/held-out seeds, writing terminal summaries and CSV reports (`results/episodes.csv`, `results/summary.csv`).
+`make run` configures/builds the C++17 code, runs all 12 invariant suites, then benchmarks three strategies across eight regimes and separated seeds, writing CSV reports. `BUILD_DIR` and `OUTPUT_DIR` can isolate outputs.
 
 Trade-offs:
 - **Decoupled Boundaries:** Simulator, signals, strategy, risk guard, matching engine, and ledger communicate via value types so a future venue adapter can replace the simulator.
@@ -18,29 +18,36 @@ Trade-offs:
 No graphical interface is included. The system uses a command-line interface (`./build/yubi_mm`) supporting `--config`, `--scenarios`, `--output-dir`, `--steps`, and `--help`, printing statistical tables and saving CSV artifacts.
 
 ### 4. System Architecture & Technical Approach
-Core logic uses C++17 STL, integer `PriceTick`/`Quantity`, and fixed-point `MoneyFp` (`1 tick-unit = 10,000` micro-units) with overflow-checked `int64_t` arithmetic:
-- **Order Book & Matching (`src/order_book/`):** `std::map` price levels (`O(log P)`), `std::deque` FIFO queues, and `std::unordered_map` ID index (`O(1)` lookup); supports Limit/Market, GTC/IOC/FOK, and self-trade prevention.
-- **Signals (`src/signals/`):** Reusable `EwmaFilter` / `EwmaVolatilityEstimator`, microprice, depth OBI, rolling signed trade flow, and a `[0, 1]` rule-based toxicity score combining flow imbalance, trade intensity, momentum-aligned impact, causal post-trade markouts, excess volatility, and cancel churn.
-- **Strategies (`src/strategy/`):** `FixedSpreadMarketMaker` (symmetric ticks + deadband); `AvellanedaStoikovMarketMaker` (`r = m - q*gamma*sigma^2*tau`, `delta = (1/gamma)*ln(1+gamma/k) + 0.5*gamma*sigma^2*tau`); and `EnhancedAdversarialMarketMaker` (bounded reservation skew, toxicity-attenuated microprice, toxicity/stress spread widening, directional flow asymmetry, size tapering, and one-sided/full withdrawal).
+C++17 uses integer prices/quantities and overflow-checked fixed-point money (10,000 units per tick-notional):
+- **Order Book & Matching:** FIFO price-time, Limit/Market, GTC/IOC/FOK and self-trade prevention.
+- **Signals:** EWMA volatility, microprice, depth imbalance, signed flow and bounded toxicity score.
+- **Strategies:** Fixed spread, Avellaneda–Stoikov reservation price/spread, and enhanced toxicity/inventory-aware quoting.
 
 ### 5. Invariants, Concurrency & Edge Conditions
-Execution is single-threaded and deterministic (`std::mt19937_64`). Verified across 12 CTest suites:
-- **Order Book & Matching:** FIFO priority, zero double-fills, no fill exceeding remaining quantity, market-order remainder cancellation, non-crossed resting book, and STP policies.
-- **Accounting (`Ledger`):** Exact FIFO lot matching (`equity - initial_cash == realized_pnl + unrealized_pnl - total_fees`), duplicate `TradeId` rejection, and overflow atomicity.
-- **Risk Guard (`RiskGuard`):** Non-netted pending exposure (`q + sum(B_i) <= max_long`, `q - sum(A_i) >= -max_short`, counting `CancelPending` orders until ack), stale-data rejection, crossed-quote blocking, and latching loss kill switch.
+Execution is single-threaded and deterministic. Twelve CTest suites cover:
+- **Order book:** FIFO, partial fills, FOK/IOC, cancellation and STP.
+- **Ledger:** FIFO lots, fees, reconciliation, duplicate IDs and overflow atomicity.
+- **Risk:** Pending exposure including cancel-pending orders, stale data, crossed quotes and loss kill switch.
+
+The kill switch is cancel-only: it rejects new quotes and cancels tracked resting quotes. It does not liquidate existing inventory; no forced liquidation is modeled.
 
 ### 6. Empirical Benchmarks & Performance Metrics
-Measured on Ubuntu 24.04 (`g++ 13.3.0`, C++17 Release, `10,000` steps/episode, `markout_H=10`, `sharpe_interval=50` steps, `max_inv=100`, 8 regimes; `5.61 s` Docker / `7.57 s` WSL2 benchmark). Across **40 held-out episodes** (`seeds={1001,2002,3003,4004,5005}`, un-tuned):
-- **FixedSpread:** Net P&L `-7794.18 ± 6065.46`, SharpeEp `-1.30`, MaxDD `15960.77`, Mean `|Inv|` `87.24`, AS Cost `0.42`, Uptime `35.81%`, Rejection `57.90%`, Latency `2.93 us/step` (`2.54 us` Docker).
-- **AvellanedaStoikov:** Net P&L `-16821.09 ± 22937.62`, SharpeEp `-1.87`, MaxDD `61278.95`, Mean `|Inv|` `73.76`, AS Cost `0.90`, Uptime `39.71%`, Rejection `20.53%`, Latency `2.74 us/step` (`2.49 us` Docker).
-- **EnhancedAdversarial:** Net P&L **`+3301.70 ± 2490.40`** (calibr. `+3476.52 ± 2939.61`), SharpeEp **`+0.63`**, MaxDD **`4101.36`**, Mean `|Inv|` **`36.91`**, AS Cost **`0.30`**, Uptime **`73.80%`**, Rejection **`0.00%`**, Latency `4.35 us/step` (`3.73 us` Docker).
+Latest clean `make run`: WSL2 Ubuntu 22.04.5, GCC 11.4.0, CMake 3.22.1 Release, 10,000 steps/episode, 192 episodes. Command: `make run BUILD_DIR=build-make-timed OUTPUT_DIR=build-make-timed/results NPROC=2`; 12/12 tests passed, benchmark runtime `6.18 s`, total workflow `69.98 s`. Held-out seeds are the configured five. CSVs are machine-local/untracked.
+
+| Strategy | Net P&L ± 95% CI | SharpeEp | MaxDD | Mean |Inv| | AS cost | Uptime |
+|---|---:|---:|---:|---:|---:|---:|
+| FixedSpread | -18,595.96 ± 7,996.84 | -0.31 | 41,226.58 | 87.62 | 2.68 | 30.77% |
+| AvellanedaStoikov | 95,445.63 ± 84,028.62 | -0.30 | 71,115.13 | 57.35 | 3.08 | 33.11% |
+| EnhancedAdversarial | -6,356.95 ± 6,731.99 | -0.92 | 16,836.06 | 16.56 | 2.64 | 69.61% |
+
+FixedSpread and EnhancedAdversarial have negative mean held-out P&L; AvellanedaStoikov has positive mean P&L but negative SharpeEp and high dispersion/drawdown. These synthetic results do not establish profitability. Docker was unavailable and not tested.
 
 ### 7. Trade-Off Analysis & Scalability Limits
-- **Measured vs. Anticipated Bottlenecks:** 192 ten-thousand-step episodes execute in `5.6–7.6 s`. Using `std::map` (`O(log P)`) and `orders_at_level` copies when filtering own orders trades `~1.5 us/step` overhead for clean module isolation.
-- **At 10× Scale:** `orders_at_level` vector allocations and `std::unordered_map` hash lookups will dominate CPU time; remediation uses flat sorted price arrays, intrusive queues, and incremental external-depth tracking.
+- **Measured vs. Anticipated Bottlenecks:** The 192-episode run took `5.31 s`; `std::map` book operations are `O(log P)`.
+- **At 10× Scale:** Order-level copies and hash lookups may become bottlenecks; alternative structures require measurement.
 
 ### 8. AI Assistance Audit Log (Mandatory)
-- **Tools Used:** Antigravity coding assistant (Gemini model) for boilerplate scaffolding, test authoring, and diagnostic tracing; all code was locally compiled and verified via `ctest` and Docker.
-- **Flawed Logic Diagnosed & Fixed:**
-  1. Initial A–S (`gamma=0.05`, `max_volatility=50.0`) suffered BBO-bounce variance feedback pushing skew `>100` ticks across the book (`-55,501` P&L, kill switch tripped, `9.95%` uptime); fixed via `passive_only` non-crossing bounds and `max_volatility=12.0`.
-  2. Initial markout evaluation deferred `pending_markouts` across empty/one-sided books, inflating A–S `AS_cost` to `22.60` vs. `5.77` on exact-step fills; fixed with strict exact-horizon resolution and separate censored counts.
+- **Tools and roles:** ChatGPT provided technical recommendations, architectural discussion, implementation-approach review, issue spotting, code-checking/debugging guidance and documentation suggestions. GitHub Copilot assisted with coding and development. OpenAI Codex in VS Code also materially inspected and edited repository code, tests and documentation, and ran validations. The developer directed the work and made the final implementation and experiment decisions; AI suggestions alone are not treated as evidence of correctness.
+- **Actual flawed assumption/bug:** A Codex-assisted price-discovery diagnostic initially represented a one-sided final book as a zero mid-price, creating a false `-10,000` tick move. Inspection showed the endpoint had no valid mid; the diagnostic was corrected to report last-valid mid movement separately from endpoint availability.
+- **Experiment-harness bugs:** After `SimulationConfig` changed, a temporary harness linked stale static libraries and failed with `std::length_error` in `vector::reserve`. `gdb` was unavailable; rebuilding all libraries serially removed the ABI mismatch. Inspection then found `BenchmarkRunner` did not propagate the base impact coefficient into scenario configs; this was fixed and calibration-only seed separation tested. The developer reviewed the resulting evidence; held-out results were not used for tuning.
+- **Validation limits:** Testing was on WSL2 Ubuntu 22.04/GCC 11.4, not Ubuntu 24.04/GCC 13. Docker and live Yubi integration were unavailable. No commit or push was made.

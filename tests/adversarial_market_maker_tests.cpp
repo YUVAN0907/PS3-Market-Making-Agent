@@ -83,6 +83,66 @@ void test_adaptive_quoting_sizing_and_withdrawal() {
     CHECK(q_calm.bid_price < tob.best_ask && q_calm.ask_price > tob.best_bid);
     CHECK(q_calm.bid_size >= 8 && q_calm.ask_size >= 8);
 
+    // Optional convex inventory penalty is neutral at q=0 and pushes reservation
+    // price farther against large inventory; zero weight preserves baseline.
+    auto convex_cfg = cfg;
+    convex_cfg.convex_inventory_penalty_weight = 1.0;
+    yubi::EnhancedAdversarialMarketMaker convex_mm(convex_cfg);
+    const auto base_long = mm.compute_target_quotes(
+        tob, 30, make_signals(10000.0, 10000.0, 1.5, 0.05));
+    const auto convex_long = convex_mm.compute_target_quotes(
+        tob, 30, make_signals(10000.0, 10000.0, 1.5, 0.05));
+    const auto convex_zero = convex_mm.compute_target_quotes(
+        tob, 0, make_signals(10000.0, 10000.0, 1.5, 0.05));
+    CHECK(convex_long.reservation_price_ticks < base_long.reservation_price_ticks);
+    CHECK(std::abs(convex_zero.reservation_price_ticks - q_calm.reservation_price_ticks) < 1e-12);
+    const auto convex_short = convex_mm.compute_target_quotes(
+        tob, -30, make_signals(10000.0, 10000.0, 1.5, 0.05));
+    CHECK(convex_short.reservation_price_ticks > q_calm.reservation_price_ticks);
+
+    // Isolated option checks for the remaining inventory-control candidates.
+    const auto long_normal = make_signals(10000.0, 10000.0, 2.0, 0.1);
+    auto target_cfg = cfg;
+    target_cfg.inventory_target_reversion_weight = 0.5;
+    yubi::EnhancedAdversarialMarketMaker target_mm(target_cfg);
+    const auto no_target_long = mm.compute_target_quotes(tob, 20, long_normal);
+    const auto flow_target_long = target_mm.compute_target_quotes(
+        tob, 20, make_signals(10000.0, 10002.0, 2.0, 0.1, 0.0, 0.5));
+    CHECK(flow_target_long.reservation_price_ticks > no_target_long.reservation_price_ticks);
+
+    auto vol_cfg = cfg;
+    vol_cfg.dynamic_vol_inventory_skew_weight = 0.5;
+    yubi::EnhancedAdversarialMarketMaker vol_mm(vol_cfg);
+    const auto normal_vol_long = mm.compute_target_quotes(tob, 20, long_normal);
+    const auto dynamic_vol_long = vol_mm.compute_target_quotes(
+        tob, 20, make_signals(10000.0, 10000.0, 4.0, 0.1));
+    CHECK(dynamic_vol_long.reservation_price_ticks < normal_vol_long.reservation_price_ticks);
+
+    auto toxicity_cfg = cfg;
+    toxicity_cfg.toxicity_inventory_skew_weight = 1.0;
+    yubi::EnhancedAdversarialMarketMaker toxicity_mm(toxicity_cfg);
+    const auto toxic_long = toxicity_mm.compute_target_quotes(
+        tob, 20, make_signals(10000.0, 10000.0, 2.0, 0.6));
+    const auto calm_long = mm.compute_target_quotes(
+        tob, 20, make_signals(10000.0, 10000.0, 2.0, 0.1));
+    CHECK(toxic_long.reservation_price_ticks < calm_long.reservation_price_ticks);
+
+    auto size_cfg = cfg;
+    size_cfg.inventory_size_exponent = 2.0;
+    yubi::EnhancedAdversarialMarketMaker size_mm(size_cfg);
+    const auto linear_size = mm.compute_target_quotes(tob, 20, long_normal);
+    const auto convex_size = size_mm.compute_target_quotes(tob, 20, long_normal);
+    CHECK(convex_size.bid_size < linear_size.bid_size);
+
+    auto asymmetric_cfg = cfg;
+    asymmetric_cfg.convex_long_penalty_weight = 1.0;
+    yubi::EnhancedAdversarialMarketMaker asymmetric_mm(asymmetric_cfg);
+    const auto asym_long = asymmetric_mm.compute_target_quotes(tob, 20, long_normal);
+    const auto asym_short = asymmetric_mm.compute_target_quotes(tob, -20, long_normal);
+    CHECK(asym_long.reservation_price_ticks < calm_long.reservation_price_ticks);
+    CHECK(std::abs(asym_short.reservation_price_ticks -
+                   mm.compute_target_quotes(tob, -20, long_normal).reservation_price_ticks) < 1e-12);
+
     // 2. High toxicity widens spread, shrinks size, and asymmetrically widens exposed side
     const auto q_tox_buy = mm.compute_target_quotes(
         tob, 0, make_signals(10000.0, 10000.0, 1.5, 0.50, 0.40, 0.80, 0.50));

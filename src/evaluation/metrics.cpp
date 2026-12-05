@@ -131,11 +131,15 @@ AggregatedStrategyMetrics aggregate_episodes(
 EpisodeMetricsCollector::EpisodeMetricsCollector(std::int64_t num_steps,
                                                  std::int64_t markout_horizon_steps,
                                                  std::int64_t sharpe_sampling_interval,
-                                                 TraderId maker_trader_id)
+                                                 TraderId maker_trader_id,
+                                                 Quantity max_long_inventory,
+                                                 Quantity max_short_inventory)
     : num_steps_(num_steps),
       markout_horizon_steps_(markout_horizon_steps),
       sharpe_sampling_interval_(sharpe_sampling_interval),
-      maker_trader_id_(maker_trader_id) {
+      maker_trader_id_(maker_trader_id),
+      max_long_inventory_(std::max<Quantity>(1, max_long_inventory)),
+      max_short_inventory_(std::max<Quantity>(1, max_short_inventory)) {
     if (num_steps_ < 0) {
         throw std::invalid_argument("num_steps must be >= 0");
     }
@@ -197,9 +201,22 @@ void EpisodeMetricsCollector::record_fill(std::int64_t step_index,
             fill_mid,
             trade.quantity,
         });
+        attribution_fills_.push_back(PnlAttributionFill{
+            trade.buyer_id == maker_trader_id_ ? Side::Buy : Side::Sell,
+            trade.price, trade.quantity});
     } else {
         ++censored_markout_fills_;
     }
+}
+
+void EpisodeMetricsCollector::initialize_pnl_attribution(const TopOfBook& initial_tob,
+                                                          const Ledger& ledger) {
+    if (!initial_tob.is_two_sided() || initial_tob.is_crossed()) return;
+    previous_attribution_mid_ticks_ = initial_tob.midprice_ticks();
+    previous_attribution_inventory_ = ledger.inventory();
+    previous_attribution_fees_fp_ = ledger.total_fees_fp();
+    previous_attribution_net_pnl_ticks_ = money_fp_to_tick_units(
+        ledger.try_net_pnl_fp(initial_tob.midprice_fp()).value_or(0));
 }
 
 void EpisodeMetricsCollector::record_submitted_order(const OrderRequest& approved_order) {
@@ -212,6 +229,55 @@ void EpisodeMetricsCollector::record_step_end(std::int64_t step_index,
                                               const TopOfBook& current_tob,
                                               const Ledger& ledger) {
     abs_inv_history_.push_back(std::abs(ledger.inventory()));
+    const Quantity inv_for_limit = ledger.inventory();
+    const double limit_fraction = inv_for_limit >= 0
+        ? static_cast<double>(inv_for_limit) / static_cast<double>(max_long_inventory_)
+        : static_cast<double>(-inv_for_limit) / static_cast<double>(max_short_inventory_);
+    if (limit_fraction >= 0.5) ++half_limit_steps_;
+    if (limit_fraction >= 0.8) ++eighty_limit_steps_;
+    const double current_mid = (current_tob.is_two_sided() && !current_tob.is_crossed())
+                                   ? current_tob.midprice_ticks()
+                                   : previous_attribution_mid_ticks_;
+    if (previous_attribution_mid_ticks_ > 0.0 && current_mid > 0.0) {
+        const MoneyFp current_mid_fp = static_cast<MoneyFp>(std::llround(
+            current_mid * static_cast<double>(kMoneyScale)));
+        const MoneyFp previous_mid_fp = static_cast<MoneyFp>(std::llround(
+            previous_attribution_mid_ticks_ * static_cast<double>(kMoneyScale)));
+        const auto interval = attribute_pnl_interval(
+            maker_trader_id_, previous_attribution_inventory_, previous_mid_fp,
+            current_mid_fp, attribution_fills_,
+            ledger.total_fees_fp() - previous_attribution_fees_fp_);
+        if (previous_attribution_inventory_ > 0) {
+            long_carry_pnl_ += interval.inventory_holding_pnl;
+        } else if (previous_attribution_inventory_ < 0) {
+            short_carry_pnl_ += interval.inventory_holding_pnl;
+        }
+        const double mark_delta = current_mid - previous_attribution_mid_ticks_;
+        if (previous_attribution_inventory_ != 0 && mark_delta != 0.0 &&
+            ((previous_attribution_inventory_ > 0) == (mark_delta > 0.0))) {
+            directional_carry_pnl_ += interval.inventory_holding_pnl;
+        } else if (previous_attribution_inventory_ != 0 && mark_delta != 0.0) {
+            counter_directional_carry_pnl_ += interval.inventory_holding_pnl;
+        }
+        const double previous_limit_fraction = previous_attribution_inventory_ >= 0
+            ? static_cast<double>(previous_attribution_inventory_) / max_long_inventory_
+            : static_cast<double>(-previous_attribution_inventory_) / max_short_inventory_;
+        if (previous_limit_fraction >= 0.5) high_exposure_carry_pnl_ += interval.inventory_holding_pnl;
+        else low_exposure_carry_pnl_ += interval.inventory_holding_pnl;
+        pnl_attribution_.spread_capture += interval.spread_capture;
+        pnl_attribution_.other_trading_pnl += interval.other_trading_pnl;
+        pnl_attribution_.adverse_selection_cost += interval.adverse_selection_cost;
+        pnl_attribution_.inventory_holding_pnl += interval.inventory_holding_pnl;
+        pnl_attribution_.fees_paid += interval.fees_paid;
+        previous_attribution_mid_ticks_ = current_mid;
+        previous_attribution_inventory_ = ledger.inventory();
+        previous_attribution_fees_fp_ = ledger.total_fees_fp();
+        const double net_now = money_fp_to_tick_units(
+            ledger.try_net_pnl_fp(current_mid_fp).value_or(ledger.net_realized_pnl_fp()));
+        reconciliation_error_ += net_now - previous_attribution_net_pnl_ticks_ - interval.net_pnl();
+        previous_attribution_net_pnl_ticks_ = net_now;
+    }
+    attribution_fills_.clear();
     if (step_index > 0 && (step_index % sharpe_sampling_interval_ == 0)) {
         const double cur_pnl = safe_ledger_net_pnl_ticks(ledger, current_tob);
         interval_pnl_returns_.push_back(cur_pnl - prev_sampled_pnl_ticks_);
@@ -252,6 +318,18 @@ EpisodeMetrics EpisodeMetricsCollector::finalize(const MarketMakerRunStats& run_
         (spread_capture_qty_ > 0)
             ? (weighted_spread_capture_sum_ / static_cast<double>(spread_capture_qty_))
             : 0.0;
+    m.pnl_attribution = pnl_attribution_;
+    m.pnl_attribution_reconciliation_error = reconciliation_error_;
+    m.long_inventory_carry_pnl_ticks = long_carry_pnl_;
+    m.short_inventory_carry_pnl_ticks = short_carry_pnl_;
+    m.inventory_carry_with_market_direction_ticks = directional_carry_pnl_;
+    m.inventory_carry_against_market_direction_ticks = counter_directional_carry_pnl_;
+    m.low_exposure_inventory_carry_ticks = low_exposure_carry_pnl_;
+    m.high_exposure_inventory_carry_ticks = high_exposure_carry_pnl_;
+    if (num_steps_ > 0) {
+        m.time_at_half_inventory_limit_pct = 100.0 * half_limit_steps_ / num_steps_;
+        m.time_at_eighty_percent_inventory_limit_pct = 100.0 * eighty_limit_steps_ / num_steps_;
+    }
 
     m.final_inventory = ledger.inventory();
     if (!abs_inv_history_.empty()) {

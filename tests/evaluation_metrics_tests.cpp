@@ -1,7 +1,9 @@
 #include "evaluation/benchmark.hpp"
 #include "evaluation/metrics.hpp"
+#include "evaluation/pnl_attribution.hpp"
 
 #include <cmath>
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -179,6 +181,35 @@ void test_ledger_reconciliation_drawdown_inventory_and_sharpe() {
     CHECK(std::abs(m.decision_latency_us - 1000.0) < 1e-9);
 }
 
+void test_hand_calculated_pnl_attribution() {
+    using namespace yubi;
+    const auto mid = [](PriceTick p) { return p * kMoneyScale; };
+    // Existing inventory earns 2*2=4 carry. Partial buys 2@99 and 1@101
+    // plus sell 1@103 produce spread edge 2-1+3=4. Post-fill movement is
+    // +4,+2,-2 => favorable 6 and adverse cost 2. One tick fee leaves 12.
+    const std::vector<PnlAttributionFill> fills{
+        {Side::Buy, 99, 2}, {Side::Buy, 101, 1}, {Side::Sell, 103, 1}};
+    const auto a = attribute_pnl_interval(kMarketMakerTraderId, 2,
+        mid(100), mid(102), fills, kMoneyScale);
+    CHECK(std::abs(a.spread_capture - 4.0) < 1e-12);
+    CHECK(std::abs(a.inventory_holding_pnl - 4.0) < 1e-12);
+    CHECK(std::abs(a.other_trading_pnl - 6.0) < 1e-12);
+    CHECK(std::abs(a.adverse_selection_cost - 2.0) < 1e-12);
+    CHECK(std::abs(a.fees_paid - 1.0) < 1e-12);
+    CHECK(a.liquidation_cost == 0.0);
+    CHECK(std::abs(a.net_pnl() - 11.0) < 1e-12);
+
+    // Zero inventory and zero fills: only rebates contribute; negative fee
+    // means a rebate and therefore increases net P&L.
+    const auto rebate = attribute_pnl_interval(kMarketMakerTraderId, 0,
+        mid(100), mid(110), {}, -2 * kMoneyScale);
+    CHECK(rebate.spread_capture == 0.0);
+    CHECK(rebate.inventory_holding_pnl == 0.0);
+    CHECK(rebate.other_trading_pnl == 0.0);
+    CHECK(rebate.adverse_selection_cost == 0.0);
+    CHECK(rebate.net_pnl() == 2.0);
+}
+
 void test_exact_markout_vs_censored_markouts() {
     yubi::Ledger ledger(yubi::kMarketMakerTraderId);
     yubi::EpisodeMetricsCollector collector(10, 3, 5, yubi::kMarketMakerTraderId);
@@ -244,6 +275,28 @@ void test_benchmark_runner_reproducibility_and_csv() {
         CHECK(res1.episodes[i].mean_as_cost_ticks == res2.episodes[i].mean_as_cost_ticks);
         CHECK(res1.episodes[i].sharpe_ratio_per_interval ==
               res2.episodes[i].sharpe_ratio_per_interval);
+        CHECK(std::abs(res1.episodes[i].pnl_attribution_reconciliation_error) < 0.01);
+        CHECK(std::abs(res1.episodes[i].pnl_attribution.net_pnl() -
+                       res1.episodes[i].net_pnl_ticks) < 0.01);
+    }
+
+    // Calibration-only mode must not execute or include held-out seeds.
+    yubi::BenchmarkOptions calibration_only;
+    calibration_only.run_calibration_split = true;
+    calibration_only.run_evaluation_split = false;
+    yubi::BenchmarkRunner cal_runner(base_cfg, scenarios, calibration_only);
+    const auto cal_result = cal_runner.run_all();
+    CHECK(cal_result.episodes.size() ==
+          scenarios.size() * base_cfg.evaluation.calibration_seeds.size() * 3);
+    CHECK(cal_result.evaluation_summaries.empty());
+    for (const auto& episode : cal_result.episodes) {
+        CHECK(episode.split_name == "calibration");
+        CHECK(std::find(base_cfg.evaluation.calibration_seeds.begin(),
+                         base_cfg.evaluation.calibration_seeds.end(), episode.seed) !=
+              base_cfg.evaluation.calibration_seeds.end());
+        CHECK(std::find(base_cfg.evaluation.evaluation_seeds.begin(),
+                         base_cfg.evaluation.evaluation_seeds.end(), episode.seed) ==
+              base_cfg.evaluation.evaluation_seeds.end());
     }
 
     // Verify CSV generation to temp path
@@ -269,6 +322,7 @@ void test_benchmark_runner_reproducibility_and_csv() {
 int main() {
     test_summary_and_zero_trade_edge_cases();
     test_ledger_reconciliation_drawdown_inventory_and_sharpe();
+    test_hand_calculated_pnl_attribution();
     test_exact_markout_vs_censored_markouts();
     test_benchmark_runner_reproducibility_and_csv();
 

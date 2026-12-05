@@ -52,6 +52,20 @@ EnhancedAdversarialMarketMaker::EnhancedAdversarialMarketMaker(
     if (config_.soft_long_limit <= 0 || config_.soft_short_limit <= 0) {
         throw std::invalid_argument("soft_long_limit and soft_short_limit must be > 0");
     }
+    for (double weight : {config_.convex_inventory_penalty_weight,
+                          config_.convex_long_penalty_weight,
+                          config_.convex_short_penalty_weight,
+                          config_.inventory_target_reversion_weight,
+                          config_.dynamic_vol_inventory_skew_weight,
+                          config_.toxicity_inventory_skew_weight}) {
+        if (!std::isfinite(weight) || weight < 0.0) {
+            throw std::invalid_argument("experimental inventory weights must be finite and >= 0");
+        }
+    }
+    if (!std::isfinite(config_.inventory_size_exponent) ||
+        config_.inventory_size_exponent <= 0.0) {
+        throw std::invalid_argument("inventory_size_exponent must be finite and > 0");
+    }
     if (!std::isfinite(config_.min_size_fraction) ||
         config_.min_size_fraction <= 0.0 || config_.min_size_fraction > 1.0) {
         throw std::invalid_argument("min_size_fraction must be in (0, 1]");
@@ -119,8 +133,34 @@ AdaptiveQuoteDecision EnhancedAdversarialMarketMaker::compute_target_quotes(
 
     // 1. Reservation price from Avellaneda-Stoikov + toxicity-attenuated microprice anchor
     const double sigma_sq = sigma * sigma;
-    const double raw_inv_shift =
-        -static_cast<double>(inventory) * config_.gamma * sigma_sq * config_.horizon_tau;
+    double flow_dir = std::isfinite(signals.features.trade_flow_imbalance)
+                          ? std::clamp(signals.features.trade_flow_imbalance, -1.0, 1.0)
+                          : 0.0;
+    double observable_micro_diff = 0.0;
+    if (use_signal_mid && std::isfinite(signals.features.microprice_ticks)) {
+        observable_micro_diff = std::clamp(
+            (signals.features.microprice_ticks - mid) / 2.0, -1.0, 1.0);
+    }
+    const double target_signal = std::clamp(flow_dir + observable_micro_diff, -1.0, 1.0);
+    const double target_inventory = config_.inventory_target_reversion_weight *
+        static_cast<double>(target_signal >= 0.0 ? config_.soft_long_limit : config_.soft_short_limit) *
+        target_signal;
+    const double inventory_error = static_cast<double>(inventory) - target_inventory;
+    const Quantity soft_limit = inventory_error >= 0.0 ? config_.soft_long_limit : config_.soft_short_limit;
+    const double normalized_inventory = inventory_error /
+                                        static_cast<double>(std::max<Quantity>(1, soft_limit));
+    const double sigma_reference = std::max(1.0, config_.feature_config.initial_volatility_ticks);
+    const double volatility_scale = 1.0 + config_.dynamic_vol_inventory_skew_weight *
+        std::clamp(sigma / sigma_reference, 0.0, 4.0);
+    const double toxicity_scale = 1.0 + config_.toxicity_inventory_skew_weight * tox;
+    const double raw_inv_shift = -inventory_error * config_.gamma * sigma_sq *
+                                 config_.horizon_tau * volatility_scale * toxicity_scale;
+    const double convex_weight = inventory_error >= 0.0
+        ? config_.convex_inventory_penalty_weight + config_.convex_long_penalty_weight
+        : config_.convex_inventory_penalty_weight + config_.convex_short_penalty_weight;
+    const double convex_inventory_shift =
+        -convex_weight * config_.max_skew_ticks *
+        std::copysign(normalized_inventory * normalized_inventory, normalized_inventory);
     double micro_adj = 0.0;
     if (use_signal_mid && std::isfinite(signals.features.microprice_ticks)) {
         const double micro_diff =
@@ -128,7 +168,8 @@ AdaptiveQuoteDecision EnhancedAdversarialMarketMaker::compute_target_quotes(
         micro_adj = config_.microprice_alpha_weight * (1.0 - tox) * micro_diff;
     }
     const double bounded_shift = std::clamp(
-        raw_inv_shift + micro_adj, -config_.max_skew_ticks, config_.max_skew_ticks);
+        raw_inv_shift + convex_inventory_shift + micro_adj,
+        -config_.max_skew_ticks, config_.max_skew_ticks);
     const double r = mid + (std::isfinite(bounded_shift) ? bounded_shift : 0.0);
     out.reservation_price_ticks = r;
 
@@ -143,10 +184,6 @@ AdaptiveQuoteDecision EnhancedAdversarialMarketMaker::compute_target_quotes(
             : 0.0;
     const double stress_adj = config_.stress_spread_multiplier * stress_val;
 
-    const double flow_dir =
-        std::isfinite(signals.features.trade_flow_imbalance)
-            ? std::clamp(signals.features.trade_flow_imbalance, -1.0, 1.0)
-            : 0.0;
     const double flow_pressure = tox * config_.directional_asymmetry_ticks;
     const double bid_asym = (flow_dir < 0.0) ? ((-flow_dir) * flow_pressure) : 0.0;
     const double ask_asym = (flow_dir > 0.0) ? (flow_dir * flow_pressure) : 0.0;
@@ -203,13 +240,15 @@ AdaptiveQuoteDecision EnhancedAdversarialMarketMaker::compute_target_quotes(
 
     const double bid_inv_factor =
         (inventory > 0)
-            ? std::max(0.0, 1.0 - static_cast<double>(inventory) /
-                                      static_cast<double>(config_.soft_long_limit))
+            ? std::pow(std::max(0.0, 1.0 - static_cast<double>(inventory) /
+                                      static_cast<double>(config_.soft_long_limit)),
+                       config_.inventory_size_exponent)
             : 1.0;
     const double ask_inv_factor =
         (inventory < 0)
-            ? std::max(0.0, 1.0 - static_cast<double>(-inventory) /
-                                      static_cast<double>(config_.soft_short_limit))
+            ? std::pow(std::max(0.0, 1.0 - static_cast<double>(-inventory) /
+                                      static_cast<double>(config_.soft_short_limit)),
+                       config_.inventory_size_exponent)
             : 1.0;
 
     if (allow_bid) {

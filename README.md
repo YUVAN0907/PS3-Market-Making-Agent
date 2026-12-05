@@ -88,6 +88,8 @@ make run
 ```
 Runs clean/incremental CMake Release build, executes all 12 CTest suites, runs the full 192-episode multi-seed benchmark (`./build/yubi_mm`), and writes `results/episodes.csv` and `results/summary.csv`.
 
+The Make target accepts `BUILD_DIR` and `OUTPUT_DIR` overrides so clean validation can use isolated paths, e.g. `make run BUILD_DIR=build-audit OUTPUT_DIR=build-audit/results`. A fresh-build run with `NPROC=2` passed all 12 CTest suites, ran 192 episodes in 6.18 s, and completed the full configure/build/test/benchmark workflow in 69.98 s.
+
 ### Native CMake Commands
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -102,9 +104,27 @@ docker build -t yubi-mm-agent:latest .
 docker run --rm yubi-mm-agent:latest
 ```
 
+The Dockerfile pins the Ubuntu base by digest and specifies exact GCC, CMake, and Make package versions. The apt repository snapshot itself is not pinned. Docker was unavailable in the audit environment, so image build and container execution remain NOT TESTED.
+
 ---
 
 ## H. Benchmark Results & Limitations
+
+### Latest WSL audit snapshot (Ubuntu 22.04 / GCC 11.4)
+
+The previous Ubuntu 24.04/Docker results below are historical and were not rerun in this environment. The latest fresh `make run` completed in 69.98 s total (192-episode benchmark: 6.18 s) on WSL2 Ubuntu 22.04/GCC 11.4. Enhanced-strategy held-out aggregate was net P&L **-6,356.95**, episode Sharpe **-0.92**, mean max drawdown **16,836.06**, mean absolute inventory **16.56**, adverse-selection cost **2.64**, and quote uptime **69.61%**. The CSVs were generated under the isolated output directory and are not tracked in this clone. Reproduce from the repository root with `make run`.
+
+Inventory-control ablations and fresh held-out comparisons are summarized in `COMPETITIVE_OPTIMIZATION.md`. Their episode CSVs and configuration snapshots remain machine-local, untracked artifacts and cannot be retrieved by cloning this repository. The combined variant remains experimental; all default candidate weights remain zero. These results are not official scores or claims of reliable profitability.
+
+Historical before/after result snapshots are preserved in the original working environment, not tracked in this repository. Do not treat the historical tables below as results for the latest simulator configuration.
+
+### Risk and halt semantics
+
+The latched risk kill switch rejects new quote proposals and instructs strategies to cancel their tracked resting quotes. It **does not liquidate existing inventory** or submit liquidation orders; inventory remains marked to market and subject to available-liquidity risk. Reset is explicit and intended for controlled harness/operator use. Tests cover latching, repeated activation, quote cancellation, rejection while latched, and inventory preservation after a partial fill.
+
+### Competitive optimization experiment
+
+The earlier convex-only experiment is retained as a historical ablation. The later inventory-control ablation suite and fresh held-out comparison supersede it for current research conclusions; details and seed/config evidence are in `COMPETITIVE_OPTIMIZATION.md`. Experimental controls remain opt-in through `BenchmarkOptions`, default to zero/no effect, and are not promoted to the default strategy.
 
 Measured on Ubuntu 24.04 (`g++ 13.3.0`, C++17 `-O3`/Release, `steps=10000`, `markout_H=10`, `sharpe_interval=50`, `max_inv=100`):
 
@@ -122,7 +142,7 @@ Measured on Ubuntu 24.04 (`g++ 13.3.0`, C++17 `-O3`/Release, `steps=10000`, `mar
 | `avellaneda_stoikov` | -16821.09 ± 22937.62 | -1.87 | 61278.95 | 73.76 / 97.15 | 0.90 (64.27%) | 1191.50 | 39.71% | 20.53% | 4.16 us |
 | `enhanced_adversarial` | **3301.70 ± 2490.40** | **0.63** | **4101.36** | **36.91 / 49.05** | **0.30** (57.95%) | 1399.70 | **73.80%** | **0.00%** | 6.44 us |
 
-*(Note: `SharpeEp = per-interval Sharpe * sqrt(intervals)` with `interval = 50` steps and no arbitrary calendar annualization. Clean `make run` execution completed in `116.61 s` on WSL2 DrvFs and `9.95 s` in Docker.)*
+*(Historical note for the results table above: `SharpeEp = per-interval Sharpe * sqrt(intervals)` with `interval = 50` steps and no arbitrary calendar annualization. That earlier `make run` was recorded as `116.61 s` on WSL2 DrvFs and `9.95 s` in Docker; Docker was not available for the latest audit.)*
 
 ### Limitations
 - Evaluated inside a synthetic event-driven market simulator rather than a live exchange or Yubi tournament venue (no Yubi wire protocol was supplied or invented).

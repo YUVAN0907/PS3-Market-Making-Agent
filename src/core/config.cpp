@@ -175,6 +175,10 @@ bool apply_key_value(SystemConfig& cfg,
         return parse_double(val, cfg.simulation.drift_ticks) ||
                (error = "invalid simulation.drift_ticks: " + val, false);
     }
+    if (full_key == "simulation.flow_impact_coefficient") {
+        return parse_double(val, cfg.simulation.flow_impact_coefficient) ||
+               (error = "invalid simulation.flow_impact_coefficient: " + val, false);
+    }
     if (full_key == "simulation.noise_trader_rate") {
         return parse_double(val, cfg.simulation.noise_trader_rate) ||
                (error = "invalid simulation.noise_trader_rate: " + val, false);
@@ -391,6 +395,11 @@ ValidationResult validate_config(const SystemConfig& cfg) {
     }
     if (!std::isfinite(cfg.simulation.drift_ticks)) {
         res.add_error("simulation.drift_ticks must be finite");
+    }
+    if (!std::isfinite(cfg.simulation.flow_impact_coefficient) ||
+        cfg.simulation.flow_impact_coefficient < 0.0 ||
+        cfg.simulation.flow_impact_coefficient > 10.0) {
+        res.add_error("simulation.flow_impact_coefficient must be within [0, 10]");
     }
     if (!std::isfinite(cfg.simulation.noise_trader_rate) ||
         cfg.simulation.noise_trader_rate < 0.0) {

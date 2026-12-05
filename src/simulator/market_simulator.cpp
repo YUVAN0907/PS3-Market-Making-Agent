@@ -9,7 +9,8 @@ namespace yubi {
 
 MarketSimulator::MarketSimulator(SystemConfig config, bool record_event_history)
     : config_(std::move(config)),
-      record_event_history_(record_event_history) {
+      record_event_history_(record_event_history),
+      public_flow_impact_model_(0.98, config_.simulation.flow_impact_coefficient, 10.0) {
     const ValidationResult validation = validate_config(config_);
     if (!validation.ok) {
         throw std::invalid_argument("Invalid SystemConfig: " + validation.errors.front());
@@ -35,6 +36,9 @@ void MarketSimulator::reset() {
     current_vol_ = config_.simulation.base_volatility;
     current_var_ = current_vol_ * current_vol_;
     last_shock_ = 0.0;
+    public_flow_impact_ticks_ = 0.0;
+    public_flow_impact_model_ = PublicFlowImpactModel(
+        0.98, config_.simulation.flow_impact_coefficient, 10.0);
 
     stats_ = SimulatorStats{};
     last_step_trades_.clear();
@@ -235,7 +239,8 @@ StepResult MarketSimulator::step() {
 
     const TraderActionBatch noise_batch = noise_agent_.generate_actions(
         current_timestamp_, config_.simulation.noise_trader_rate,
-        observable_top_of_book(), current_vol_, book_, rng_, next_order_id_);
+        observable_top_of_book(), current_vol_, public_flow_impact_ticks_,
+        book_, rng_, next_order_id_);
 
     for (OrderId cid : noise_batch.cancellations) {
         process_cancel(cid, kNoiseTraderIdMin, step_res);
@@ -259,6 +264,21 @@ StepResult MarketSimulator::step() {
     for (const OrderRequest& req : informed_batch.new_orders) {
         (void)process_order(req, step_res);
     }
+
+    // Executed aggressive flow is public information. Feed its signed volume
+    // into the next replenishment cycle as a small, decaying impact signal.
+    Quantity signed_aggressive_volume = 0;
+    for (const TradeEvent& trade : step_res.trades) {
+        const Quantity signed_qty = (trade.aggressor_side == Side::Buy)
+                                        ? trade.quantity : -trade.quantity;
+        if ((signed_qty > 0 && signed_aggressive_volume <=
+                                  std::numeric_limits<Quantity>::max() - signed_qty) ||
+            (signed_qty < 0 && signed_aggressive_volume >=
+                                  std::numeric_limits<Quantity>::min() - signed_qty)) {
+            signed_aggressive_volume += signed_qty;
+        }
+    }
+    public_flow_impact_ticks_ = public_flow_impact_model_.update(signed_aggressive_volume);
 
     step_res.top_of_book = observable_top_of_book();
     push_event(step_res, EventType::BookUpdate, BookUpdateEvent{step_res.top_of_book});

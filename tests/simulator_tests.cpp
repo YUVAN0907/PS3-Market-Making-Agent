@@ -395,6 +395,67 @@ void test_large_event_sequence_stress() {
     CHECK(sim.latent_fair_ticks() >= 10.0);
 }
 
+void test_trend_price_discovery_regression() {
+    yubi::SystemConfig cfg;
+    cfg.simulation.seed = 11;
+    cfg.simulation.num_steps = 4000;
+    yubi::apply_regime_preset(cfg.simulation, yubi::MarketRegime::StrongUptrend);
+    cfg.simulation.seed = 11;
+    yubi::MarketSimulator sim(cfg, false);
+    const double initial_fair = sim.latent_fair_ticks();
+    const double initial_mid = sim.observable_top_of_book().midprice_ticks();
+    double last_valid_mid = initial_mid;
+    std::uint64_t two_sided = 0;
+    for (int i = 0; i < cfg.simulation.num_steps; ++i) {
+        const auto step = sim.step();
+        if (step.top_of_book.is_two_sided()) {
+            last_valid_mid = step.top_of_book.midprice_ticks();
+            ++two_sided;
+        }
+    }
+    const double fair_move = sim.latent_fair_ticks() - initial_fair;
+    const double observed_move = last_valid_mid - initial_mid;
+    // Directional informed flow must eventually propagate into public quotes;
+    // avoid requiring equality to hidden fair value or a seed-specific endpoint.
+    CHECK(fair_move > 500.0);
+    CHECK(observed_move > 20.0);
+    CHECK(two_sided > static_cast<std::uint64_t>(cfg.simulation.num_steps / 4));
+}
+
+void test_public_flow_impact_model_and_liquidity_replenishment() {
+    using namespace yubi;
+    PublicFlowImpactModel model(0.5, 0.25, 3.0);
+    CHECK(model.value() == 0.0);
+    CHECK(model.update(0) == 0.0);                 // zero flow
+    CHECK(model.update(4) == 1.0);                 // positive sign
+    CHECK(model.last_decayed_value() == 0.0);
+    CHECK(model.update(0) == 0.5);                // decay
+    CHECK(model.update(-4) == -0.75);             // alternating flow
+    CHECK(model.update(1000) == 3.0);              // upper bound
+    CHECK(model.update(-1000) == -3.0);            // lower bound
+    CHECK(model.update(0) == -1.5);                // bounded-state decay
+
+    LimitOrderBook book;
+    MatchingEngine engine(book);
+    OrderRequest ask{1, 900, Side::Sell, OrderType::Limit, TimeInForce::GTC, 101, 5, 0};
+    CHECK(engine.submit_order(ask).accepted);
+    const TopOfBook one_sided = book.top_of_book(0);
+    CHECK(!one_sided.has_bid && one_sided.has_ask);
+    NoiseTraderAgent noise;
+    std::mt19937_64 rng(1234);
+    OrderId next_id = 2;
+    const auto actions = noise.generate_actions(1, 20.0, one_sided, 1.0, 0.0,
+                                                book, rng, next_id);
+    bool restored_bid = false;
+    for (const auto& order : actions.new_orders) {
+        if (order.side == Side::Buy && order.type == OrderType::Limit && order.quantity > 0) {
+            restored_bid = true;
+            break;
+        }
+    }
+    CHECK(restored_bid);
+}
+
 }  // namespace
 
 int main() {
@@ -403,6 +464,8 @@ int main() {
     test_individual_trader_categories_and_causality();
     test_risk_guard_and_ledger_integration();
     test_large_event_sequence_stress();
+    test_trend_price_discovery_regression();
+    test_public_flow_impact_model_and_liquidity_replenishment();
 
     if (g_failures == 0) {
         std::cout << "All simulator_tests passed.\n";

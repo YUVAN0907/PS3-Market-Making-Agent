@@ -11,6 +11,23 @@
 
 namespace yubi {
 
+class PublicFlowImpactModel {
+public:
+    PublicFlowImpactModel(double decay = 0.98, double coefficient = 0.10,
+                          double bound_ticks = 10.0);
+    double update(Quantity signed_executed_volume) noexcept;
+    double value() const noexcept { return value_; }
+    double last_decayed_value() const noexcept { return last_decayed_value_; }
+    double last_flow_impact() const noexcept { return last_flow_impact_; }
+private:
+    double decay_ = 0.98;
+    double coefficient_ = 0.10;
+    double bound_ticks_ = 10.0;
+    double value_ = 0.0;
+    double last_decayed_value_ = 0.0;
+    double last_flow_impact_ = 0.0;
+};
+
 /// Deterministic simulator-private trader ID bands (kept strictly distinct from
 /// kMarketMakerTraderId = 1 so market-maker self-trade checks never collide).
 inline constexpr TraderId kNoiseTraderIdMin = 100;
@@ -48,6 +65,7 @@ public:
                                        double arrival_rate,
                                        const TopOfBook& tob,
                                        double current_vol_ticks,
+                                       double public_impact_ticks,
                                        const LimitOrderBook& book,
                                        std::mt19937_64& rng,
                                        OrderId& next_order_id);

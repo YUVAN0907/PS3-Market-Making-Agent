@@ -94,6 +94,9 @@ public:
     const LimitOrderBook& book() const noexcept { return book_; }
     const MatchingEngine& engine() const noexcept { return *engine_; }
     const SimulatorStats& stats() const noexcept { return stats_; }
+    const PublicFlowImpactModel& public_flow_impact_model() const noexcept {
+        return public_flow_impact_model_;
+    }
     const std::vector<Event>& event_history() const noexcept { return event_history_; }
 
 private:
@@ -124,6 +127,9 @@ private:
     double current_var_ = 0.0;
     double current_vol_ = 0.0;
     double last_shock_ = 0.0;
+    // Decaying public price-impact estimate from signed aggressive executions.
+    double public_flow_impact_ticks_ = 0.0;
+    PublicFlowImpactModel public_flow_impact_model_{};
 
     SimulatorStats stats_{};
     std::vector<TradeEvent> last_step_trades_;

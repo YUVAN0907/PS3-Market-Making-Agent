@@ -20,6 +20,9 @@ namespace yubi {
 struct AvellanedaStoikovConfig {
     TraderId trader_id = kMarketMakerTraderId;
     Quantity quote_size = 5;
+    // Units: gamma [1/tick] (contract count is dimensionless); kappa [1/tick]
+    // (fill-intensity slope per price tick);
+    // horizon_tau [steps]; volatility [ticks/sqrt(step)].
     double gamma = 0.05;
     double kappa = 1.5;
     double horizon_tau = 1.0;
@@ -57,7 +60,11 @@ struct AvellanedaStoikovQuote {
     double volatility_ticks = 0.0;
 };
 
-/// Inventory-aware Avellaneda-Stoikov baseline market-making strategy.
+/// Inventory-aware Avellaneda-Stoikov baseline. Here S/r/delta/sigma use
+/// integer price-tick units, q is contracts, sigma^2 is ticks^2 per simulator
+/// step and tau is steps. Thus q*gamma*sigma^2*tau is ticks and both terms in
+/// delta are ticks. PriceTick conversion is only the final floor/ceil quote.
+/// This is the discrete-time simplified A-S approximation, not annualized GBM.
 ///
 /// Uses strictly observable TopOfBook midprices and a causal EWMA volatility
 /// estimator over past midprice differences (never accesses latent fair value):
