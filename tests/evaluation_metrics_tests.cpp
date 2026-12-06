@@ -319,12 +319,45 @@ void test_benchmark_runner_reproducibility_and_csv() {
 
 }  // namespace
 
+void test_config_inventory_controls_reach_strategy() {
+    // Regression test: [strategy] inventory-control weights must change the
+    // enhanced strategy's behaviour (they were once silently overridden by
+    // zero-valued BenchmarkOptions, so config changes had no effect).
+    using namespace yubi;
+    SystemConfig base;
+    base.simulation.num_steps = 3000;
+    base.simulation.seed = 77;
+    base.strategy.kind = StrategyKind::EnhancedAdversarial;
+
+    SystemConfig tuned = base;
+    tuned.strategy.convex_inventory_penalty_weight = 1.0;
+    tuned.strategy.inventory_target_reversion_weight = 0.25;
+    tuned.strategy.dynamic_vol_inventory_skew_weight = 0.25;
+    tuned.strategy.toxicity_inventory_skew_weight = 0.5;
+    tuned.strategy.inventory_size_exponent = 2.0;
+
+    const NamedScenarioConfig sc{"normal", base};
+    const BenchmarkRunner plain_runner(base, {sc});
+    const BenchmarkRunner tuned_runner(tuned, {NamedScenarioConfig{"normal", tuned}});
+    const EpisodeMetrics a = plain_runner.run_episode(
+        base, StrategyKind::EnhancedAdversarial, "test", "normal");
+    const EpisodeMetrics b = tuned_runner.run_episode(
+        tuned, StrategyKind::EnhancedAdversarial, "test", "normal");
+    CHECK(a.net_pnl_ticks != b.net_pnl_ticks || a.mean_abs_inventory != b.mean_abs_inventory);
+
+    // Same config twice must be bit-identical (determinism).
+    const EpisodeMetrics b2 = tuned_runner.run_episode(
+        tuned, StrategyKind::EnhancedAdversarial, "test", "normal");
+    CHECK(b.net_pnl_ticks == b2.net_pnl_ticks);
+}
+
 int main() {
     test_summary_and_zero_trade_edge_cases();
     test_ledger_reconciliation_drawdown_inventory_and_sharpe();
     test_hand_calculated_pnl_attribution();
     test_exact_markout_vs_censored_markouts();
     test_benchmark_runner_reproducibility_and_csv();
+    test_config_inventory_controls_reach_strategy();
 
     if (g_failures == 0) {
         std::cout << "All evaluation_metrics_tests passed.\n";

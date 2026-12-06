@@ -320,6 +320,27 @@ bool apply_key_value(SystemConfig& cfg,
                (error = "invalid strategy.ewma_vol_lambda: " + val, false);
     }
 
+    if (full_key == "strategy.convex_inventory_penalty_weight") {
+        return parse_double(val, cfg.strategy.convex_inventory_penalty_weight) ||
+               (error = "invalid strategy.convex_inventory_penalty_weight: " + val, false);
+    }
+    if (full_key == "strategy.inventory_target_reversion_weight") {
+        return parse_double(val, cfg.strategy.inventory_target_reversion_weight) ||
+               (error = "invalid strategy.inventory_target_reversion_weight: " + val, false);
+    }
+    if (full_key == "strategy.dynamic_vol_inventory_skew_weight") {
+        return parse_double(val, cfg.strategy.dynamic_vol_inventory_skew_weight) ||
+               (error = "invalid strategy.dynamic_vol_inventory_skew_weight: " + val, false);
+    }
+    if (full_key == "strategy.toxicity_inventory_skew_weight") {
+        return parse_double(val, cfg.strategy.toxicity_inventory_skew_weight) ||
+               (error = "invalid strategy.toxicity_inventory_skew_weight: " + val, false);
+    }
+    if (full_key == "strategy.inventory_size_exponent") {
+        return parse_double(val, cfg.strategy.inventory_size_exponent) ||
+               (error = "invalid strategy.inventory_size_exponent: " + val, false);
+    }
+
     // Evaluation fields
     if (full_key == "evaluation.calibration_seeds") {
         return parse_u64_list(val, cfg.evaluation.calibration_seeds) ||
@@ -481,6 +502,19 @@ ValidationResult validate_config(const SystemConfig& cfg) {
     if (!std::isfinite(cfg.strategy.ewma_vol_lambda) ||
         cfg.strategy.ewma_vol_lambda <= 0.0 || cfg.strategy.ewma_vol_lambda >= 1.0) {
         res.add_error("strategy.ewma_vol_lambda must be strictly within (0.0, 1.0)");
+    }
+
+    for (const double w : {cfg.strategy.convex_inventory_penalty_weight,
+                           cfg.strategy.inventory_target_reversion_weight,
+                           cfg.strategy.dynamic_vol_inventory_skew_weight,
+                           cfg.strategy.toxicity_inventory_skew_weight}) {
+        if (!std::isfinite(w) || w < 0.0 || w > 10.0) {
+            res.add_error("strategy inventory-control weights must be within [0, 10]");
+        }
+    }
+    if (!std::isfinite(cfg.strategy.inventory_size_exponent) ||
+        cfg.strategy.inventory_size_exponent < 1.0 || cfg.strategy.inventory_size_exponent > 4.0) {
+        res.add_error("strategy.inventory_size_exponent must be within [1, 4]");
     }
 
     // Evaluation checks

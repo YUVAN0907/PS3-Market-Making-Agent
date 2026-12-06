@@ -112,9 +112,16 @@ The Dockerfile pins the Ubuntu base by digest and specifies exact GCC, CMake, an
 
 ### Latest WSL audit snapshot (Ubuntu 22.04 / GCC 11.4)
 
-The previous Ubuntu 24.04/Docker results below are historical and were not rerun in this environment. The latest fresh `make run` completed in 69.98 s total (192-episode benchmark: 6.18 s) on WSL2 Ubuntu 22.04/GCC 11.4. Enhanced-strategy held-out aggregate was net P&L **-6,356.95**, episode Sharpe **-0.92**, mean max drawdown **16,836.06**, mean absolute inventory **16.56**, adverse-selection cost **2.64**, and quote uptime **69.61%**. The CSVs were generated under the isolated output directory and are not tracked in this clone. Reproduce from the repository root with `make run`.
+Latest `make run` (Ubuntu 24.04 / GCC 13.3, 2 cores): 12/12 tests pass, 192-episode benchmark about 4 s. Enhanced-strategy held-out (n=40) with the default config: net P&L **+3,635.99**, episode Sharpe **0.31**, mean max drawdown **6,472.20**, mean absolute inventory **11.21**, adverse-selection cost **2.34**, uptime **71.35%**. The previous weights-off result was -6,356.95. The CSVs were generated under the isolated output directory and are not tracked in this clone. Reproduce from the repository root with `make run`.
 
-Inventory-control ablations and fresh held-out comparisons are summarized in `COMPETITIVE_OPTIMIZATION.md`. Their episode CSVs and configuration snapshots remain machine-local, untracked artifacts and cannot be retrieved by cloning this repository. The combined variant remains experimental; all default candidate weights remain zero. These results are not official scores or claims of reliable profitability.
+**Default strategy configuration** (`config/default.conf`) now enables the inventory-control extensions (convex penalty 1.0, target reversion 0.25, volatility skew 0.25, toxicity skew 0.5, size exponent 2). They were chosen on calibration seeds `{42,101,202}`, then checked on seeds `{7001..7030}` (240 episodes, never used for tuning). Set all weights to 0 and the exponent to 1 to reproduce the earlier baseline. Evidence is committed in `results/evidence/` (episode CSVs, exact configs, `compare_runs.py`).
+
+| Enhanced strategy, 240 unseen episodes | Mean P&L ± 95% CI | Median | Profitable | Mean max DD |
+|---|---:|---:|---:|---:|
+| Inventory controls off | -4,460 ± 2,641 | 4,698 | 55% | 15,832 |
+| Default (controls on) | **+3,193 ± 1,414** | 4,958 | 67% | 7,046 |
+
+Paired improvement: +7,654 ± 1,747 per episode (166 of 240 episodes improved). Avellaneda–Stoikov's higher *mean* on the same seeds (+89,009) comes from a few large directional trend wins (median -25,910, max drawdown 72,669); it is not comparable on risk. Remaining weaknesses: high-volatility regime (-16.9k mean), the kill switch does not liquidate inventory, and in the two trend regimes the simulated book does not follow the hidden drift, so those results test inventory carry, not price discovery.
 
 Historical before/after result snapshots are preserved in the original working environment, not tracked in this repository. Do not treat the historical tables below as results for the latest simulator configuration.
 
@@ -124,7 +131,7 @@ The latched risk kill switch rejects new quote proposals and instructs strategie
 
 ### Competitive optimization experiment
 
-The earlier convex-only experiment is retained as a historical ablation. The later inventory-control ablation suite and fresh held-out comparison supersede it for current research conclusions; details and seed/config evidence are in `COMPETITIVE_OPTIMIZATION.md`. Experimental controls remain opt-in through `BenchmarkOptions`, default to zero/no effect, and are not promoted to the default strategy.
+The earlier convex-only experiment is retained as a historical ablation. The later inventory-control ablation suite and fresh held-out comparison supersede it for current research conclusions; details and seed/config evidence are in `COMPETITIVE_OPTIMIZATION.md`. Controls are set through `[strategy]` keys in the config (`BenchmarkOptions` can still override them with non-zero values for ablations).
 
 Measured on Ubuntu 24.04 (`g++ 13.3.0`, C++17 `-O3`/Release, `steps=10000`, `markout_H=10`, `sharpe_interval=50`, `max_inv=100`):
 

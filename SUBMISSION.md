@@ -6,7 +6,7 @@
 
 **GitHub Repository:** https://github.com/YUVAN0907/PS3-Market-Making-Agent
 
-**Target Commit SHA:** `cf7308a9148a2c38e0ff35cbf287204cca52cae4`
+**Target Commit SHA:** `Provided separately as the frozen submission commit SHA`
 
 ### 1. Problem Definition
 
@@ -42,32 +42,35 @@ The kill switch cancels tracked resting quotes and rejects new quotes. It does n
 
 ### 6. Empirical Benchmarks & Performance Metrics
 
-Latest native validation: WSL2 Ubuntu 22.04.5, GCC 11.4.0, CMake 3.22.1, Release build, 10,000 steps per episode, and 192 episodes.
+Ubuntu 24.04, GCC 13.3, CMake Release, 10,000 steps per episode, 192 episodes. Command: `make run`.
 
-Command: `make run BUILD_DIR=build-make-timed OUTPUT_DIR=build-make-timed/results NPROC=2`
+All 12 tests passed. Benchmark runtime: ~4 seconds; full `make run`: about 25 seconds on 2 cores.
 
-All 12 tests passed. Benchmark runtime: 6.18 seconds. Complete workflow: 69.98 seconds.
+Held-out split (seeds 1001–5005, n=40; default config):
 
 | Strategy | Mean P&L | Sharpe | Max Drawdown | Mean Inventory | Uptime |
 |---|---:|---:|---:|---:|---:|
-| FixedSpread | -18,595.96 | -0.31 | 41,226.58 | 87.62 | 30.77% |
-| Avellaneda–Stoikov | 95,445.63 | -0.30 | 71,115.13 | 57.35 | 33.11% |
-| EnhancedAdversarial | -6,356.95 | -0.92 | 16,836.06 | 16.56 | 69.61% |
+| FixedSpread | -18,595.96 | -0.31 | 41,226.57 | 87.62 | 30.77% |
+| Avellaneda–Stoikov | 95,445.62 | -0.30 | 71,115.12 | 57.35 | 33.11% |
+| EnhancedAdversarial | **3,635.99** | **0.31** | **6,472.20** | **11.21** | 71.35% |
 
-These are synthetic results and do not establish real-world profitability. A previous Docker run on Ubuntu 24.04.5/GCC 13.3 passed all tests and completed 192 episodes in 3.64 seconds. Docker was unavailable for repetition during the latest audit.
+Unseen-seed check (seeds 7001–7030, n=240, never used for tuning; CSVs in `results/evidence/`): EnhancedAdversarial P&L +3,193 ± 1,414 (95% CI), 67% profitable episodes, max drawdown 7,046, versus 89,009 ± 33,195 for Avellaneda–Stoikov (median -25,910, max drawdown 72,669, inventory 57: a large directional bet in trend regimes) and -17,406 for FixedSpread. The inventory controls improved P&L by +7,654 ± 1,747 per episode over the same strategy without them.
+
+Weights were selected on calibration seeds 42/101/202 only. Weak spots: high-volatility (-16.9k) and normal-regime results remain negative, and the kill switch does not liquidate inventory.
+
+These are synthetic results and do not establish real-world profitability.
 
 ### 7. Trade-Off Analysis & Scalability Limits
 
 - `std::map` provides logarithmic order-book operations, approximately `O(log P)` for P price levels.
 - At 10× workload, order-level copying, allocation, and hash lookups may become bottlenecks.
-- Proposed improvements include profiling hot paths, reducing allocations through object reuse, and evaluating cache-friendly price-level structures.
-- Eight synthetic regimes improve evaluation coverage but cannot guarantee robustness against arbitrary live adversaries.
+- Remedy: object reuse and cache-friendly price-level arrays.
+- Eight synthetic regimes cannot guarantee robustness against live adversaries.
 
 ### 8. AI Assistance Audit Log (Mandatory)
 
-- **ChatGPT:** Technical recommendations, architecture discussions, code checking, debugging guidance, and documentation suggestions.
-- **GitHub Copilot:** Coding and development assistance.
-- **OpenAI Codex:** Repository code, tests, documentation changes, and validation assistance. The developer directed implementation and made final decisions.
+- **ChatGPT, GitHub Copilot, OpenAI Codex:** Architecture discussion, code, tests, documentation and validation help. The developer directed implementation and made final decisions.
 - **Flawed assumption:** A Codex-assisted price-discovery diagnostic treated a one-sided final book as a zero mid-price, producing a false -10,000 tick movement. It was corrected to distinguish the last valid mid from an unavailable endpoint mid.
-- **Harness issues:** A stale static-library ABI mismatch caused `std::length_error` after `SimulationConfig` changed. Rebuilding all libraries resolved it. A separate benchmark coefficient-propagation omission was identified and fixed.
-- **Limitations:** Testing used WSL2 Ubuntu 22.04/GCC 11.4. Docker was previously tested but unavailable for the latest audit. No live Yubi integration or official leaderboard score was established.
+- **Harness issues:** A stale static-library ABI mismatch caused `std::length_error` after `SimulationConfig` changed; rebuilding all libraries fixed it.
+- **Claude (Anthropic):** Independent repository audit. It found that `BenchmarkRunner` overwrote the `[strategy]` inventory-control weights with zero-valued options, so config changes had no effect (calibration was identical for baseline and "combined"). The fix reads weights from config and adds a regression test. It also showed that noise-trader quotes anchored to the current mid pin price in the trend regimes, where the book does not follow hidden drift; this remains a documented limitation.
+- **Limitations:** Docker was not rerun in the latest audit. No live Yubi integration or official score exists.

@@ -65,6 +65,13 @@ struct StrategyConfig {
     double toxicity_withdraw_threshold = 0.85;
     int obi_depth_levels = 5;
     double ewma_vol_lambda = 0.94;
+
+    // Inventory-control extensions (0 / 1.0 reproduces the baseline behaviour)
+    double convex_inventory_penalty_weight = 0.0;
+    double inventory_target_reversion_weight = 0.0;
+    double dynamic_vol_inventory_skew_weight = 0.0;
+    double toxicity_inventory_skew_weight = 0.0;
+    double inventory_size_exponent = 1.0;
 };
 
 struct EvaluationConfig {

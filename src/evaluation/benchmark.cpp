@@ -165,17 +165,27 @@ EpisodeMetrics BenchmarkRunner::run_episode(const SystemConfig& episode_cfg,
             auto enh_cfg = AdversarialStrategyConfig::from_system_config(episode_cfg);
             enh_cfg.gamma = options_.as_gamma;
             enh_cfg.kappa = options_.as_kappa;
-            enh_cfg.convex_inventory_penalty_weight =
-                options_.experimental_convex_inventory_penalty_weight;
-            enh_cfg.convex_long_penalty_weight = options_.experimental_convex_long_penalty_weight;
-            enh_cfg.convex_short_penalty_weight = options_.experimental_convex_short_penalty_weight;
-            enh_cfg.inventory_target_reversion_weight =
-                options_.experimental_inventory_target_reversion_weight;
-            enh_cfg.dynamic_vol_inventory_skew_weight =
-                options_.experimental_dynamic_vol_inventory_skew_weight;
-            enh_cfg.toxicity_inventory_skew_weight =
-                options_.experimental_toxicity_inventory_skew_weight;
-            enh_cfg.inventory_size_exponent = options_.experimental_inventory_size_exponent;
+            // Config supplies the defaults; BenchmarkOptions may override (non-zero) for ablations.
+            auto override_if_set = [](double option, double& target) {
+                if (option != 0.0) {
+                    target = option;
+                }
+            };
+            override_if_set(options_.experimental_convex_inventory_penalty_weight,
+                            enh_cfg.convex_inventory_penalty_weight);
+            override_if_set(options_.experimental_convex_long_penalty_weight,
+                            enh_cfg.convex_long_penalty_weight);
+            override_if_set(options_.experimental_convex_short_penalty_weight,
+                            enh_cfg.convex_short_penalty_weight);
+            override_if_set(options_.experimental_inventory_target_reversion_weight,
+                            enh_cfg.inventory_target_reversion_weight);
+            override_if_set(options_.experimental_dynamic_vol_inventory_skew_weight,
+                            enh_cfg.dynamic_vol_inventory_skew_weight);
+            override_if_set(options_.experimental_toxicity_inventory_skew_weight,
+                            enh_cfg.toxicity_inventory_skew_weight);
+            if (options_.experimental_inventory_size_exponent != 1.0) {
+                enh_cfg.inventory_size_exponent = options_.experimental_inventory_size_exponent;
+            }
             return execute_episode_loop(
                 episode_cfg,
                 strategy_kind,

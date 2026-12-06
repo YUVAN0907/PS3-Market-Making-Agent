@@ -72,6 +72,11 @@ struct AdversarialStrategyConfig {
         out.size_deadband = cfg.strategy.size_deadband;
         out.toxicity_spread_multiplier = cfg.strategy.toxicity_spread_multiplier;
         out.toxicity_withdraw_threshold = cfg.strategy.toxicity_withdraw_threshold;
+        out.convex_inventory_penalty_weight = cfg.strategy.convex_inventory_penalty_weight;
+        out.inventory_target_reversion_weight = cfg.strategy.inventory_target_reversion_weight;
+        out.dynamic_vol_inventory_skew_weight = cfg.strategy.dynamic_vol_inventory_skew_weight;
+        out.toxicity_inventory_skew_weight = cfg.strategy.toxicity_inventory_skew_weight;
+        out.inventory_size_exponent = cfg.strategy.inventory_size_exponent;
         out.soft_long_limit = std::max<Quantity>(1, cfg.risk.max_long_inventory / 2);
         out.soft_short_limit = std::max<Quantity>(1, cfg.risk.max_short_inventory / 2);
         out.feature_config = MarketFeaturesConfig::from_system_config(cfg);
