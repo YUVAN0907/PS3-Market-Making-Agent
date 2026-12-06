@@ -103,9 +103,7 @@ ctest --test-dir build --output-on-failure
 docker build -t yubi-mm-agent:latest .
 docker run --rm yubi-mm-agent:latest
 ```
-
-The Dockerfile pins the Ubuntu base by digest and specifies exact GCC, CMake, and Make package versions. The apt repository snapshot itself is not pinned. Docker was unavailable in the audit environment, so image build and container execution remain NOT TESTED.
-
+The Dockerfile pins the Ubuntu base by digest and specifies exact GCC, CMake, and Make package versions. The apt repository snapshot itself is not pinned. Docker image build and containerized build/test validation succeeded, with all 12 CTest suites passing.
 ---
 
 ## H. Benchmark Results & Limitations
