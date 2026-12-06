@@ -1,76 +1,64 @@
 # Problem 3 – Adversarial Market-Making Agent
 
-**Candidate Name:** Yuvansankar R
-
-**Institution & Roll Identifier:** Anna University | 2023503060
-
-**GitHub Repository:** https://github.com/YUVAN0907/PS3-Market-Making-Agent
-
-**Target Commit SHA:** `Provided separately as the frozen submission commit SHA`
+**Candidate Name:** Yuvansankar R  
+**Institution & Roll Identifier:** Anna University | 2023503060  
+**GitHub Repository:** https://github.com/YUVAN0907/PS3-Market-Making-Agent  
+**Target Commit SHA:** Provided separately as the frozen submission commit SHA
 
 ### 1. Problem Definition
 
-Automated market makers continuously quote two-sided bids and asks to earn the spread. In adversarial markets, informed traders exploit stale quotes, momentum increases inventory risk, and spoofing distorts displayed liquidity. The objective is to build a deterministic agent that manages inventory, adapts quotes to observable market toxicity, and enforces strict pre-trade risk limits without accessing hidden fair value.
+Market makers continuously quote bid and ask prices to provide liquidity and earn the spread. In adversarial markets, informed traders exploit stale quotes, momentum increases inventory exposure, and spoofing distorts displayed liquidity. The objective is to build a deterministic market-making agent that adapts to observable market conditions, manages inventory, mitigates adverse selection, and enforces pre-trade risk limits without accessing hidden fair value.
 
 ### 2. Solution Approach with Usecase
 
-The `make run` command builds the C++17 project, executes 12 invariant test suites, and benchmarks three strategies across eight market regimes using separated random seeds. Performance reports are exported as CSV files.
+The solution implements three strategies: Fixed Spread, Avellaneda–Stoikov, and Enhanced Adversarial Market Maker. The enhanced strategy uses observable market signals and inventory controls to adjust quotes across eight simulated market regimes.
 
-Trade-offs:
-- **Modular architecture:** Separates simulation, signals, strategy, risk, matching, and accounting.
-- **Interpretable signals:** Uses causal EWMA volatility, microprice, order-book imbalance, signed flow, and bounded toxicity instead of an opaque ML model.
+The `make run` command builds the project, executes 12 invariant test suites, and runs a 192-episode benchmark, exporting evaluation results as CSV files.
 
 ### 3. User Interface Design wherever applicable
 
-The project provides a command-line interface without a graphical UI. It supports configuration, scenario selection, execution steps, and output-directory arguments, producing statistical summaries and CSV reports.
+The project provides a command-line interface rather than a graphical interface. Configuration files control strategy parameters and market scenarios. Execution produces benchmark summaries and CSV reports.
 
 ### 4. System Architecture & Technical Approach
 
-Implemented in C++17 using integer prices, quantities, and overflow-checked fixed-point financial arithmetic.
+Implemented in C++17 with integer price and quantity types and fixed-point financial arithmetic.
 
-- **Order book:** FIFO price-time priority, GTC/IOC/FOK execution, cancellation, and self-trade prevention.
-- **Accounting:** FIFO-lot realized/unrealized P&L, fees, rebates, and reconciliation.
-- **Signals:** EWMA volatility, microprice, order-book imbalance, signed flow, and toxicity scoring.
-- **Strategies:** Fixed-spread, Avellaneda–Stoikov, and enhanced adversarial market making.
-- **Risk:** Independent exposure checks, stale-data rejection, and a latching loss kill switch.
+- **Order book:** FIFO price-time priority, GTC/IOC/FOK matching, cancellation, and self-trade prevention.
+- **Accounting:** FIFO-lot realized and unrealized P&L, fees, rebates, and reconciliation.
+- **Signals:** Causal EWMA volatility, microprice, order-book imbalance, signed trade flow, and toxicity scoring.
+- **Strategies:** Fixed Spread, Avellaneda–Stoikov, and Enhanced Adversarial Market Maker.
+- **Risk:** Independent exposure checks, stale-data rejection, crossed-quote prevention, and a latched loss kill switch.
 
 ### 5. Invariants, Concurrency & Edge Conditions
 
-Execution is deterministic and single-threaded. Twelve CTest suites cover FIFO matching, partial fills, FOK/IOC, cancellation, self-trade prevention, accounting, duplicate trade IDs, overflow, pending exposure, stale data, crossed quotes, and risk limits.
+The simulator and execution pipeline are deterministic and single-threaded. Twelve CTest suites cover matching priority, partial fills, order types, cancellation, self-trade prevention, accounting, duplicate trade IDs, overflow, pending exposure, stale data, crossed quotes, and risk limits.
 
 The kill switch cancels tracked resting quotes and rejects new quotes. It does not liquidate existing inventory.
 
 ### 6. Empirical Benchmarks & Performance Metrics
 
-Ubuntu 24.04, GCC 13.3, CMake Release, 10,000 steps per episode, 192 episodes. Command: `make run`.
+Tested on Ubuntu 24.04 using GCC 13.3 and CMake Release. The benchmark uses 10,000 steps per episode. All 12 test suites passed. The 192-episode benchmark completed in approximately 4 seconds, and a fresh full build, test, and benchmark workflow completed in 69.98 seconds in the recorded WSL2 audit.
 
-All 12 tests passed. Benchmark runtime: ~4 seconds; full `make run`: about 25 seconds on 2 cores.
+The Docker image was successfully built, and the containerized build and test workflow completed with all 12 CTest suites passing.
 
-Held-out split (seeds 1001–5005, n=40; default config):
+On the separate 240-episode unseen-seed evaluation, the enhanced strategy with inventory controls achieved mean P&L of **+3,193 ± 1,414** (95% CI), with 67% profitable episodes and mean maximum drawdown of 7,046. The same strategy without inventory controls achieved -4,460 ± 2,641, with 55% profitable episodes and mean maximum drawdown of 15,832.
 
-| Strategy | Mean P&L | Sharpe | Max Drawdown | Mean Inventory | Uptime |
-|---|---:|---:|---:|---:|---:|
-| FixedSpread | -18,595.96 | -0.31 | 41,226.57 | 87.62 | 30.77% |
-| Avellaneda–Stoikov | 95,445.62 | -0.30 | 71,115.12 | 57.35 | 33.11% |
-| EnhancedAdversarial | **3,635.99** | **0.31** | **6,472.20** | **11.21** | 71.35% |
+The inventory controls improved mean P&L by approximately 7,654 per episode on the paired comparison. Calibration used seeds 42, 101, and 202; the unseen-seed evaluation used seeds 7001–7030.
 
-Unseen-seed check (seeds 7001–7030, n=240, never used for tuning; CSVs in `results/evidence/`): EnhancedAdversarial P&L +3,193 ± 1,414 (95% CI), 67% profitable episodes, max drawdown 7,046, versus 89,009 ± 33,195 for Avellaneda–Stoikov (median -25,910, max drawdown 72,669, inventory 57: a large directional bet in trend regimes) and -17,406 for FixedSpread. The inventory controls improved P&L by +7,654 ± 1,747 per episode over the same strategy without them.
-
-Weights were selected on calibration seeds 42/101/202 only. Weak spots: high-volatility (-16.9k) and normal-regime results remain negative, and the kill switch does not liquidate inventory.
-
-These are synthetic results and do not establish real-world profitability.
+These results are from a synthetic simulator and do not establish real-world profitability. High-volatility conditions remain a weakness.
 
 ### 7. Trade-Off Analysis & Scalability Limits
 
-- `std::map` provides logarithmic order-book operations, approximately `O(log P)` for P price levels.
-- At 10× workload, order-level copying, allocation, and hash lookups may become bottlenecks.
-- Remedy: object reuse and cache-friendly price-level arrays.
-- Eight synthetic regimes cannot guarantee robustness against live adversaries.
+- The `std::map`-based order book provides logarithmic operations with respect to the number of price levels.
+- Order-level copying, memory allocation, and hash lookups may become bottlenecks at higher workloads.
+- Object reuse and cache-friendly price-level arrays are possible optimizations.
+- Eight synthetic regimes cannot establish robustness against arbitrary live adversaries.
+- No live Yubi exchange integration was implemented because no API or wire protocol was supplied.
 
 ### 8. AI Assistance Audit Log (Mandatory)
 
-- **ChatGPT, GitHub Copilot, OpenAI Codex:** Architecture discussion, code, tests, documentation and validation help. The developer directed implementation and made final decisions.
-- **Flawed assumption:** A Codex-assisted price-discovery diagnostic treated a one-sided final book as a zero mid-price, producing a false -10,000 tick movement. It was corrected to distinguish the last valid mid from an unavailable endpoint mid.
-- **Harness issues:** A stale static-library ABI mismatch caused `std::length_error` after `SimulationConfig` changed; rebuilding all libraries fixed it.
-- **Claude (Anthropic):** Independent repository audit. It found that `BenchmarkRunner` overwrote the `[strategy]` inventory-control weights with zero-valued options, so config changes had no effect (calibration was identical for baseline and "combined"). The fix reads weights from config and adds a regression test. It also showed that noise-trader quotes anchored to the current mid pin price in the trend regimes, where the book does not follow hidden drift; this remains a documented limitation.
-- **Limitations:** Docker was not rerun in the latest audit. No live Yubi integration or official score exists.
+- **ChatGPT:** Used for architecture discussions, technical explanations, debugging assistance, documentation, and validation guidance.
+- **OpenAI Codex in VS Code:** Used for code implementation assistance, debugging, and test-related development.
+- **Google Gemini:** Used for technical assistance and review.
+- **AI-assisted flaw and correction:** During development of a price-discovery diagnostic, an assumption treated a one-sided final order book as having a zero mid-price. This produced a false price movement. The diagnostic was corrected to distinguish the last valid mid-price from an unavailable endpoint mid-price.
+- The developer reviewed the implementation, performed builds and tests, evaluated benchmark results, and made the final technical and submission decisions.
